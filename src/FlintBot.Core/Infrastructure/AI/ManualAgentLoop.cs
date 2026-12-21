@@ -42,7 +42,7 @@ public sealed class ManualAgentLoop
 
             Trace?.Invoke($"Runde {round}: {History.Count} Nachrichten im Verlauf, " +
                           $"Tokens rein/raus: {response.Usage?.InputTokenCount}/{response.Usage?.OutputTokenCount}");
-        
+
             // 3) Will das Modell Tools aufrufen?
             List<FunctionCallContent> calls = response.Messages
                 .SelectMany(m => m.Contents)
