@@ -10,6 +10,7 @@ Ein persönlicher KI-Agent, gebaut mit dem **Microsoft Agent Framework (.NET)** 
 | # | Kapitel | Status |
 |---|---------|--------|
 | – | [Roadmap](docs/00-roadmap.md) | – |
-| 01 | [Hallo FlintBot](docs/01-hallo-flintbot.md) | offen |
+| 01 | [Hallo FlintBot](docs/01-hallo-flintbot.md) | erledigt |
+| 02 | [Unter der Haube: der Agent-Loop von Hand](docs/02-agent-loop-von-hand.md) | offen |
 
 Jedes Kapitel endet mit einem lauffähigen Stand. Tipp: Nach jedem Kapitel einen Git-Tag setzen (`git tag kapitel-01`), dann lässt sich jeder Zwischenstand wieder auschecken.
