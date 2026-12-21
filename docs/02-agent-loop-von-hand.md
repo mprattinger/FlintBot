@@ -283,25 +283,25 @@ while (true)
         continue;
     }
 
-    try
-    {
-        if (handMode)
-        {
-            string answer = await loop.RunAsync(input);
-            Console.WriteLine($"FlintBot> {answer}");
-        }
-        else
-        {
-            Console.Write("FlintBot> ");
-            await foreach (var update in agent.RunStreamingAsync(input, session))
-                Console.Write(update);
-            Console.WriteLine();
-        }
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"\n[Fehler] {ex.Message}");
-    }
+      try
+      {
+          if (handMode)
+          {
+              string answer = await loop.RunAsync(input);
+              Console.WriteLine($"FlintBot> {answer}");
+          }
+          else
+          {
+              Console.Write("FlintBot> ");
+              await foreach (var update in agent.RunStreamingAsync(input, session))
+                  Console.Write(update);
+              Console.WriteLine();
+          }
+      }
+      catch (Exception ex)
+      {
+          Console.WriteLine($"\n[Fehler] {ex.Message}");
+      }
 }
 
 static string Describe(AIContent c) => c switch
@@ -317,6 +317,33 @@ static string Shorten(string s) =>
 ```
 
 > Unser Loop ist bewusst **nicht gestreamt**. Beim Streaming kommen Tool-Calls in Bruchstücken (Name, dann Argument-JSON Stück für Stück) und müssen erst zusammengesetzt werden. Das ist lösbar (`GetStreamingResponseAsync(...)` + `ToChatResponseAsync()`), lenkt hier aber vom Kern ab.
+
+### 4.5 `ChatClientFactory.cs` – Reasoning abschalten
+
+Ohne diese Änderung antwortet Foundry beim ersten Request mit Tools so:
+
+```
+HTTP 400 (invalid_request_error)
+Parameter: reasoning_effort
+Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions.
+To use function tools, use /v1/responses or set reasoning_effort to 'none'.
+```
+
+Wir schicken zwar gar kein `reasoning_effort` mit. Luna ist aber ein Reasoning-Modell und nimmt dann serverseitig einen Default an. Über die Chat-Completions-API sind Tools nur **ohne** Reasoning erlaubt. Also schalten wir es explizit ab, und zwar in der Factory, weil das eine Eigenheit *dieses Modells* ist. Loop und Agent darüber müssen davon nichts wissen:
+
+```csharp
+// OpenAI-SDK-ChatClient -> neutrale IChatClient-Abstraktion
+return client.GetChatClient(options.Deployment).AsIChatClient()
+    .AsBuilder()
+    // GPT-6 Luna denkt per Default nach (Reasoning). Über /chat/completions sind Tools
+    // aber nur ohne Reasoning erlaubt -> explizit abschalten, sofern der Aufrufer nichts setzt.
+    .ConfigureOptions(o => o.Reasoning ??= new ReasoningOptions { Effort = ReasoningEffort.None })
+    .Build();
+```
+
+`AsBuilder()…Build()` ist die **Pipeline** von Microsoft.Extensions.AI: Um einen `IChatClient` legen sich weitere `IChatClient`s, die jeden Request verändern oder beobachten können. Hier setzt `ConfigureOptions` die Option bei jedem Aufruf, auch beim `ChatClientAgent`. Dasselbe Muster nutzen wir in Kapitel 06 für Logging, Kosten und Guardrails.
+
+> **Der Preis:** Ohne Reasoning „denkt“ Luna vor dem Antworten nicht nach. Für Uhrzeit und Würfel ist das egal, bei mehrstufigen Aufgaben merkt man es. Die Alternative ist die **Responses-API** (`/v1/responses`), die Reasoning *und* Tools kann. Sie speichert den Verlauf aber standardmäßig serverseitig, und das widerspricht unserem Prinzip „Wir besitzen den Verlauf“. Wir schauen sie uns beim Modell-Router (Kapitel 11) genauer an.
 
 ## 5. Ausprobieren
 

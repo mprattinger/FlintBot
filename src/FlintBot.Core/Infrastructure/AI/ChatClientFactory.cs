@@ -21,6 +21,11 @@ public static class ChatClientFactory
             : new AzureOpenAIClient(endpoint, new AzureKeyCredential(options.ApiKey));
 
         // OpenAI-SDK-ChatClient -> neutrale IChatClient-Abstraktion
-        return client.GetChatClient(options.Deployment).AsIChatClient();
+        return client.GetChatClient(options.Deployment).AsIChatClient()
+            .AsBuilder()
+            // GPT-6 Luna denkt per Default nach (Reasoning). Über /chat/completions sind Tools
+            // aber nur ohne Reasoning erlaubt -> explizit abschalten, sofern der Aufrufer nichts setzt.
+            .ConfigureOptions(o => o.Reasoning ??= new ReasoningOptions { Effort = ReasoningEffort.None })
+            .Build();
     }
 }
