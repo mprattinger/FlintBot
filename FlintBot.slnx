@@ -3,4 +3,7 @@
     <Project Path="src/FlintBot.Cli/FlintBot.Cli.csproj" />
     <Project Path="src/FlintBot.Core/FlintBot.Core.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FlintBot.Tests/FlintBot.Tests.csproj" />
+  </Folder>
 </Solution>

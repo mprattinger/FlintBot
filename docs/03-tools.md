@@ -508,9 +508,12 @@ namespace FlintBot.Tests;
 /// </summary>
 public sealed class ScriptedChatClient(params Func<IReadOnlyList<ChatMessage>, ChatMessage>[] script) : IChatClient
 {
-    private int _next;
+    // Bausteine für Skripte
+    public static Func<IReadOnlyList<ChatMessage>, ChatMessage> CallTool(string name, Dictionary<string, object?>? args = null) =>
+        _ => new ChatMessage(ChatRole.Assistant, [new FunctionCallContent($"call_{name}", name, args)]);
 
-    public List<List<ChatMessage>> Requests { get; } = [];
+    public static Func<IReadOnlyList<ChatMessage>, ChatMessage> Say(string text) =>
+        _ => new ChatMessage(ChatRole.Assistant, text);
 
     public Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
