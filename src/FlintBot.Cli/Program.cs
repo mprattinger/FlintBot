@@ -1,4 +1,5 @@
 ﻿using FlintBot.Core.Infrastructure.AI;
+using FlintBot.Core.Infrastructure.Clock;
 using FlintBot.Core.Infrastructure.Configurations;
 using FlintBot.Core.Infrastructure.Tools;
 using Microsoft.Agents.AI;
@@ -16,23 +17,31 @@ var azure = config
     .Get<AzureOpenAIOptions>()
         ?? throw new InvalidOperationException($"'{AzureOpenAIOptions.Section}' konnte nicht geladen werden.");
 
+string dataDirectory = config["DataDirectory"]
+    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".flintbot");
+
 bool handMode = args.Contains("--hand");
 
 var chatClient = ChatClientFactory.CreateAzure(azure);
 
+ToolRegistry registry = FlintBotTools.CreateRegistry(new DateTimeProvider(), dataDirectory);
+
+var tools = registry.ToAITools();
+
 // Variante A: Framework (ChatClientAgent macht den Loop selbst)
-var agent = FlintBotAgentFactory.Create(chatClient, BasicTools.All);
+var agent = FlintBotAgentFactory.Create(chatClient, tools);
 AgentSession session = await agent.CreateSessionAsync();
 
 // Variante B: unser handgebauter Loop direkt auf dem IChatClient
-var loop = new ManualAgentLoop(chatClient, FlintBotAgentFactory.Instructions, BasicTools.All)
+var loop = new ManualAgentLoop(chatClient, FlintBotAgentFactory.Instructions, tools)
 {
-    Trace = line => Console.WriteLine($"  · {line}")
+    Trace = line => Console.WriteLine($"  · {line}"),
+    ApproveAsync = call => Task.FromResult(AskApproval(call))
 };
 
 Console.WriteLine(handMode
-    ? "FlintBot (Loop von Hand) ist bereit. /verlauf, /neu, /exit"
-    : "FlintBot ist bereit. /neu = neue Unterhaltung, /exit = beenden.");
+    ? "FlintBot (Loop von Hand) ist bereit. /tools, /verlauf, /neu, /exit"
+    : "FlintBot ist bereit. /tools, /neu, /exit");
 
 while (true)
 {
@@ -47,6 +56,13 @@ while (true)
         if (handMode) loop.Reset();
         else session = await agent.CreateSessionAsync();
         Console.WriteLine("(neue Unterhaltung)");
+        continue;
+    }
+
+    if (input == "/tools")
+    {
+        foreach (ToolEntry e in registry.Entries)
+            Console.WriteLine($"{e.Function.Name,-18} {e.Risk,-12} {e.Function.Description}");
         continue;
     }
 
@@ -66,10 +82,7 @@ while (true)
         }
         else
         {
-            Console.Write("FlintBot> ");
-            await foreach (var update in agent.RunStreamingAsync(input, session))
-                Console.Write(update);
-            Console.WriteLine();
+            await RunAgentAsync(agent, session, input);
         }
     }
     catch (Exception ex)
@@ -78,12 +91,52 @@ while (true)
     }
 }
 
+// Ein Durchlauf mit dem Framework-Agent, inklusive Freigaben.
+// Braucht ein Tool eine Freigabe, endet der Lauf mit ToolApprovalRequestContent statt mit Text.
+// Wir fragen den Nutzer und schicken die Antworten als neue Nachricht in dieselbe Session.
+static async Task RunAgentAsync(AIAgent agent, AgentSession session, string input)
+{
+    List<ChatMessage> next = [new ChatMessage(ChatRole.User, input)];
+
+    while (true)
+    {
+        var requests = new List<ToolApprovalRequestContent>();
+
+        Console.Write("FlintBot> ");
+        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync(next, session))
+        {
+            Console.Write(update.Text);
+            requests.AddRange(update.Contents.OfType<ToolApprovalRequestContent>());
+        }
+        Console.WriteLine();
+
+        if (requests.Count == 0)
+            return;
+
+        List<AIContent> responses = requests
+            .Select(r => (AIContent)r.CreateResponse(r.ToolCall is FunctionCallContent call && AskApproval(call)))
+            .ToList();
+
+        next = [new ChatMessage(ChatRole.User, responses)];
+    }
+}
+
+static bool AskApproval(FunctionCallContent call)
+{
+    string args = call.Arguments is null
+        ? ""
+        : string.Join(", ", call.Arguments.Select(kv => $"{kv.Key}={kv.Value}"));
+
+    Console.Write($"\n  ⚠ FlintBot möchte {call.Name}({args}) ausführen. Erlauben? [j/N] ");
+    return Console.ReadLine()?.Trim().ToLowerInvariant() is "j" or "ja";
+}
+
 static string Describe(AIContent c) => c switch
 {
-    TextContent t           => Shorten(t.Text),
-    FunctionCallContent f   => $"CALL {f.Name} (id {f.CallId})",
+    TextContent t => Shorten(t.Text),
+    FunctionCallContent f => $"CALL {f.Name} (id {f.CallId})",
     FunctionResultContent r => $"RESULT {r.Result} (id {r.CallId})",
-    _                       => c.GetType().Name
+    _ => c.GetType().Name
 };
 
 static string Shorten(string s) =>

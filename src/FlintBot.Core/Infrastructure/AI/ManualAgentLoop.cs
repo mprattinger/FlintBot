@@ -17,6 +17,9 @@ public sealed class ManualAgentLoop
     /// <summary>Optional: Einblick in jede Runde.</summary>
     public Action<string>? Trace { get; set; }
 
+    /// <summary>Fragt den Nutzer, ob ein freigabepflichtiger Tool-Call ausgeführt werden darf.</summary>
+    public Func<FunctionCallContent, Task<bool>>? ApproveAsync { get; set; }
+
     /// <summary>Neue Unterhaltung: alles außer der System-Nachricht verwerfen.</summary>
     public void Reset() => History.RemoveRange(1, History.Count - 1);
 
@@ -74,6 +77,15 @@ public sealed class ManualAgentLoop
         // Das Modell kann sich Tool-Namen ausdenken -> nie blind vertrauen
         if (!_functions.TryGetValue(call.Name, out AIFunction? function))
             return $"Fehler: Es gibt kein Tool namens '{call.Name}'.";
+
+        // Freigabe: Ohne ausdrückliches Ja wird NICHT ausgeführt (sicherer Default)
+        if (function is ApprovalRequiredAIFunction)
+        {
+            bool approved = ApproveAsync is not null && await ApproveAsync(call);
+            Trace?.Invoke($"  Freigabe für {call.Name}: {(approved ? "ja" : "nein")}");
+            if (!approved)
+                return $"Abgelehnt: Der Nutzer hat '{call.Name}' nicht freigegeben. Führe die Aktion nicht auf anderem Weg aus.";
+        }
 
         try
         {

@@ -266,10 +266,16 @@ Zwei Ergänzungen. Ein neues Property:
     public Func<FunctionCallContent, Task<bool>>? ApproveAsync { get; set; }
 ```
 
-…und in `InvokeAsync`, direkt nach der Prüfung auf unbekannte Tools:
+…und ein neuer Block in `InvokeAsync`: **nach** der Prüfung auf unbekannte Tools (erst dort steht `function` fest) und **vor** dem `try`, das das Tool ausführt (bei einem Nein darf der Tool-Code gar nicht laufen). Die ganze Methode sieht dann so aus:
 
 ```csharp
-        // Freigabe: Ohne ausdrückliches Ja wird NICHT ausgeführt (sicherer Default)
+    private async Task<object?> InvokeAsync(FunctionCallContent call, CancellationToken ct)
+    {
+        // Das Modell kann sich Tool-Namen ausdenken -> nie blind vertrauen
+        if (!_functions.TryGetValue(call.Name, out AIFunction? function))
+            return $"Fehler: Es gibt kein Tool namens '{call.Name}'.";
+
+        // NEU – Freigabe: Ohne ausdrückliches Ja wird NICHT ausgeführt (sicherer Default)
         if (function is ApprovalRequiredAIFunction)
         {
             bool approved = ApproveAsync is not null && await ApproveAsync(call);
@@ -277,7 +283,20 @@ Zwei Ergänzungen. Ein neues Property:
             if (!approved)
                 return $"Abgelehnt: Der Nutzer hat '{call.Name}' nicht freigegeben. Führe die Aktion nicht auf anderem Weg aus.";
         }
+
+        try
+        {
+            return await function.InvokeAsync(new AIFunctionArguments(call.Arguments), ct);
+        }
+        catch (Exception ex)
+        {
+            // Fehler werden zum Tool-ERGEBNIS: Das Modell kann reagieren (neu versuchen, nachfragen …)
+            return $"Fehler: {ex.Message}";
+        }
+    }
 ```
+
+Die Ablehnung ist – wie die Fehler – ein ganz normales Tool-Ergebnis: Das Modell erfährt, dass du Nein gesagt hast, und kann es dir sagen.
 
 Das ist der ganze Mechanismus. Ist kein Callback gesetzt, wird abgelehnt: Wer vergisst, Freigaben einzubauen, bekommt ein harmloses FlintBot, kein gefährliches.
 
