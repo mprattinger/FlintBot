@@ -1,26 +1,26 @@
 using System;
 using System.ComponentModel;
+using FlintBot.Core.Comon.Interfaces;
 using Microsoft.Extensions.AI;
 
 namespace FlintBot.Core.Infrastructure.Tools;
 
-public static class BasicTools
+public sealed class BasicTools(IDateTimeProvider dateTimeProvider, Random random)
 {
-    [Description("Liefert das aktuelle Datum und die aktuelle Uhrzeit (lokale Zeit) im ISO-8601-Format.")]
-    public static string GetCurrentTime() => DateTimeOffset.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz");
-
-    [Description("Würfelt mit einem Würfel mit der angegebenen Anzahl Seiten und liefert die gewürfelte Zahl.")]
-    public static int RollDice([Description("Anzahl der Seiten des Würfels, mindestens 2.")] int sides)
+    [Description("Liefert das aktuelle Datum, den Wochentag und die Uhrzeit des Nutzers. " +
+                 "Nutze das Tool immer, wenn die Antwort vom heutigen Datum oder der aktuellen Uhrzeit abhängt.")]
+    public string GetCurrentTime()
     {
-        if (sides < 2)
-            throw new ArgumentOutOfRangeException(nameof(sides), "Ein Würfel braucht mindestens 2 Seiten.");
-
-        return Random.Shared.Next(1, sides + 1);
+        var now = dateTimeProvider.UtcDateTimeNow.ToLocalTime();
+        return $"{now:yyyy-MM-dd'T'HH:mm:sszzz} ({now.DayOfWeek})";
     }
 
-    public static IList<AITool> All { get; } =
-    [
-        AIFunctionFactory.Create(GetCurrentTime, "get_current_time"),
-        AIFunctionFactory.Create(RollDice, "roll_dice"),
-    ];
+    [Description("Würfelt mit einem Würfel mit der angegebenen Anzahl Seiten und liefert die gewürfelte Zahl.")]
+    public string RollDice([Description("Anzahl der Seiten, zwischen 2 und 1000. Ein normaler Würfel hat 6.")] int sides)
+    {
+        if (sides is < 2 or > 1000)
+            return $"Fehler: Ein Würfel muss zwischen 2 und 1000 Seiten haben, angefragt waren {sides}.";
+
+        return random.Next(1, sides + 1).ToString();
+    }
 }
