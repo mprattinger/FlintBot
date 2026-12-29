@@ -36,7 +36,7 @@ AgentSession session = await agent.CreateSessionAsync();
 var loop = new ManualAgentLoop(chatClient, FlintBotAgentFactory.Instructions, tools)
 {
     Trace = line => Console.WriteLine($"  · {line}"),
-    ApproveAsync = call => Task.FromResult(AskApproval(call))
+    ApproveAsync = call => Task.FromResult(AskApproval(call, config))
 };
 
 Console.WriteLine(handMode
@@ -82,7 +82,7 @@ while (true)
         }
         else
         {
-            await RunAgentAsync(agent, session, input);
+            await RunAgentAsync(agent, session, input, config);
         }
     }
     catch (Exception ex)
@@ -94,7 +94,7 @@ while (true)
 // Ein Durchlauf mit dem Framework-Agent, inklusive Freigaben.
 // Braucht ein Tool eine Freigabe, endet der Lauf mit ToolApprovalRequestContent statt mit Text.
 // Wir fragen den Nutzer und schicken die Antworten als neue Nachricht in dieselbe Session.
-static async Task RunAgentAsync(AIAgent agent, AgentSession session, string input)
+static async Task RunAgentAsync(AIAgent agent, AgentSession session, string input, IConfiguration configuration)
 {
     List<ChatMessage> next = [new ChatMessage(ChatRole.User, input)];
 
@@ -114,20 +114,37 @@ static async Task RunAgentAsync(AIAgent agent, AgentSession session, string inpu
             return;
 
         List<AIContent> responses = requests
-            .Select(r => (AIContent)r.CreateResponse(r.ToolCall is FunctionCallContent call && AskApproval(call)))
+            .Select(r => (AIContent)r.CreateResponse(r.ToolCall is FunctionCallContent call && AskApproval(call, configuration)))
             .ToList();
 
         next = [new ChatMessage(ChatRole.User, responses)];
     }
 }
 
-static bool AskApproval(FunctionCallContent call)
+static bool AskApproval(FunctionCallContent call, IConfiguration configuration)
 {
     string args = call.Arguments is null
         ? ""
         : string.Join(", ", call.Arguments.Select(kv => $"{kv.Key}={kv.Value}"));
 
-    Console.Write($"\n  ⚠ FlintBot möchte {call.Name}({args}) ausführen. Erlauben? [j/N] ");
+    var msg = $"\n  ⚠ FlintBot möchte {call.Name}({args}) ausführen. Erlauben? [j/N] ";
+
+    string dataDirectory = configuration["DataDirectory"]
+    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".flintbot");
+    var noteTools = new NoteTools(Path.Combine(dataDirectory, "notes.json"), new DateTimeProvider());
+
+    if (args.Contains("id"))
+    {
+        //id extrahieren -> id=##
+        string id = args.Split(',').FirstOrDefault(a => a.Trim().StartsWith("id="))?.Split('=')[1] ?? "";
+        if (!string.IsNullOrEmpty(id))
+        {
+            var note = noteTools.GetNote(int.Parse(id));
+            msg = $"\n  ⚠ FlintBot möchte Notiz #{id} ({note}) löschen. Erlauben? [j/N] ";
+        }
+    }
+
+    Console.Write(msg);
     return Console.ReadLine()?.Trim().ToLowerInvariant() is "j" or "ja";
 }
 

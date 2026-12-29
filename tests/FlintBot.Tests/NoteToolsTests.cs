@@ -1,4 +1,3 @@
-using System;
 using FlintBot.Core.Infrastructure.Tools;
 using FlintBot.Tests.Helpers;
 
@@ -54,4 +53,21 @@ public sealed class NoteToolsTests : IDisposable
     [Fact]
     public void Leere_Notiz_wird_abgelehnt() =>
         Assert.StartsWith("Fehler:", _notes.AddNote("   "));
+
+    [Fact]
+    public void Notiz_bearbeiten()
+    {
+        _notes.AddNote("alte Notiz");
+        string result = _notes.EditNote(1, "neue Notiz");
+        Assert.Equal("Notiz #1 geändert.", result);
+        Assert.Contains("neue Notiz", _notes.ListNotes());
+    }
+
+    [Fact]
+    public void Notiz_bearbeiten_mit_unbekannter_Nummer_liefert_hilfreichen_Fehler()
+    {
+        string result = _notes.EditNote(99, "neuer Text");
+        Assert.StartsWith("Fehler:", result);
+        Assert.Contains("list_notes", result);   // sagt dem Modell, wie es weitergeht
+    }
 }

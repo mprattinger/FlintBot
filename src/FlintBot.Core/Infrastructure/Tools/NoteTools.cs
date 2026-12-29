@@ -1,7 +1,6 @@
-using System;
+using FlintBot.Core.Comon.Interfaces;
 using System.ComponentModel;
 using System.Text.Json;
-using FlintBot.Core.Comon.Interfaces;
 
 namespace FlintBot.Core.Infrastructure.Tools;
 
@@ -34,6 +33,27 @@ public sealed class NoteTools(string filePath, IDateTimeProvider dateTimeProvide
             : string.Join("\n", notes.Select(n => $"#{n.Id} ({n.CreatedAt:yyyy-MM-dd}): {n.Text}"));
     }
 
+    [Description("Verändert ein Notiz und ersetzt den Text mit dem neuen vom Nutzer. Vorher mit list_notes die richtige Nummer ermitteln.")]
+    public string EditNote([Description("Die Nummer der Notiz, z. B. 3 für #3.")] int id, [Description("Der Text der Notiz, so wie der Nutzer ihn formuliert hat.")] string text)
+    {
+        NoteFile file = Load();
+
+        //Prüfen ob es die Nummer gibt
+        if (!file.Notes.Any(x => x.Id == id))
+        {
+            return $"Fehler: Es gibt keine Notiz #{id}. Nutze list_notes, um die vorhandenen Nummern zu sehen.";
+        }
+
+        if (string.IsNullOrWhiteSpace(text))
+            return "Fehler: Die Notiz ist leer.";
+
+        Note note = file.Notes.First(x => x.Id == id);
+        file.Notes.Remove(note);
+        file.Notes.Add(note with { Text = text.Trim() });
+        Save(file);
+        return $"Notiz #{id} geändert.";
+    }
+
     [Description("Löscht eine Notiz endgültig. Vorher mit list_notes die richtige Nummer ermitteln.")]
     public string DeleteNote([Description("Die Nummer der Notiz, z. B. 3 für #3.")] int id)
     {
@@ -43,6 +63,16 @@ public sealed class NoteTools(string filePath, IDateTimeProvider dateTimeProvide
 
         Save(file);
         return $"Notiz #{id} gelöscht.";
+    }
+
+    [Description("Gibt eine Notiz mit einer bestimmten Nummer zurück. Vorher mit list_notes die richtige Nummer ermitteln.")]
+    public string GetNote([Description("Die Nummer der Notiz, z. B. 3 für #3.")] int id)
+    {
+        NoteFile file = Load();
+        Note? note = file.Notes.FirstOrDefault(n => n.Id == id);
+        return note is null
+            ? $"Fehler: Es gibt keine Notiz #{id}. Nutze list_notes, um die vorhandenen Nummern zu sehen."
+            : $"#{note.Id} ({note.CreatedAt:yyyy-MM-dd}): {note.Text}";
     }
 
     private NoteFile Load() =>
