@@ -1,10 +1,13 @@
 ﻿using FlintBot.Core.Infrastructure.AI;
 using FlintBot.Core.Infrastructure.Clock;
 using FlintBot.Core.Infrastructure.Configurations;
+using FlintBot.Core.Infrastructure.Persistence;
+using FlintBot.Core.Infrastructure.Sessions;
 using FlintBot.Core.Infrastructure.Tools;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
+using System.Text.Json;
 
 IConfiguration config = new ConfigurationBuilder()
     .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
@@ -30,7 +33,14 @@ var tools = registry.ToAITools();
 
 // Variante A: Framework (ChatClientAgent macht den Loop selbst)
 var agent = FlintBotAgentFactory.Create(chatClient, tools);
-AgentSession session = await agent.CreateSessionAsync();
+
+// Unterhaltungen liegen in SQLite. Die CLI hat genau einen Nutzer: den angemeldeten.
+var store = new SqliteSessionStore(Path.Combine(dataDirectory, "flintbot.db"), new DateTimeProvider());
+var conversations = new ConversationManager(agent, store);
+var scope = new SessionScope("cli", Environment.UserName);
+Conversation conversation = handMode
+    ? await conversations.StartNewAsync(scope)      // der Hand-Loop hat seinen eigenen Verlauf
+    : await ResumeOrStartNewAsync(conversations, scope);
 
 // Variante B: unser handgebauter Loop direkt auf dem IChatClient
 var loop = new ManualAgentLoop(chatClient, FlintBotAgentFactory.Instructions, tools)
@@ -41,7 +51,10 @@ var loop = new ManualAgentLoop(chatClient, FlintBotAgentFactory.Instructions, to
 
 Console.WriteLine(handMode
     ? "FlintBot (Loop von Hand) ist bereit. /tools, /verlauf, /neu, /exit"
-    : "FlintBot ist bereit. /tools, /neu, /exit");
+    : "FlintBot ist bereit. /tools, /verlauf, /neu, /sitzungen, /weiter <Nr>, /vergiss <Nr>, /exit");
+
+if (!handMode && conversation.Id is not null)
+    Console.WriteLine($"(Fortsetzung von #{conversation.Id}: {conversation.Title})");
 
 while (true)
 {
@@ -54,7 +67,7 @@ while (true)
     if (input == "/neu")
     {
         if (handMode) loop.Reset();
-        else session = await agent.CreateSessionAsync();
+        else conversation = await conversations.StartNewAsync(scope);
         Console.WriteLine("(neue Unterhaltung)");
         continue;
     }
@@ -66,15 +79,67 @@ while (true)
         continue;
     }
 
-    if (input == "/verlauf" && handMode)
+    if (input == "/verlauf")
     {
-        foreach (ChatMessage m in loop.History)
+        List<ChatMessage> history = handMode ? loop.History : GetHistory(conversation.Session);
+        foreach (ChatMessage m in history)
             Console.WriteLine($"[{m.Role}] {string.Join(" | ", m.Contents.Select(Describe))}");
+        continue;
+    }
+
+    if (input == "/sitzungen" && !handMode)
+    {
+        foreach (SessionInfo s in conversations.List(scope))
+            Console.WriteLine($"{(s.Id == conversation.Id ? "*" : " ")} #{s.Id,-4} {s.UpdatedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm}  {s.Title}");
         continue;
     }
 
     try
     {
+        if (input.StartsWith("/weiter") && !handMode)
+        {
+            Conversation? opened = long.TryParse(input["/weiter".Length..].Trim(' ', '#'), out long id)
+                ? await conversations.OpenAsync(scope, id)
+                : null;
+
+            if (opened is null)
+            {
+                Console.WriteLine("Diese Unterhaltung gibt es nicht. /sitzungen zeigt alle.");
+                continue;
+            }
+
+            conversation = opened;
+            Console.WriteLine($"(Fortsetzung von #{conversation.Id}: {conversation.Title})");
+            continue;
+        }
+
+        if (input.StartsWith("/vergiss") && !handMode)
+        {
+            var id = long.TryParse(input["/vergiss".Length..].Trim(' ', '#'), out long parsedId) ? parsedId : (long?)null;
+
+            if (id is null)
+            {
+                Console.WriteLine("Bitte gib eine gültige Sitzungsnummer an. Beispiel: /vergiss 42");
+                continue;
+            }
+
+            if (!conversations.Delete(scope, id.Value))
+            {
+                Console.WriteLine("Diese Unterhaltung gibt es nicht. /sitzungen zeigt alle.");
+                continue;
+            }
+
+            Console.WriteLine($"Unterhaltung #{id} wurde gelöscht.");
+
+            // Die offene Unterhaltung hat keine Zeile mehr in der Datenbank: mit einer leeren weitermachen.
+            if (id == conversation.Id)
+            {
+                conversation = await conversations.StartNewAsync(scope);
+                Console.WriteLine("(neue Unterhaltung)");
+            }
+            continue;
+        }
+
         if (handMode)
         {
             string answer = await loop.RunAsync(input);
@@ -82,7 +147,7 @@ while (true)
         }
         else
         {
-            await RunAgentAsync(agent, session, input, config);
+            await RunAgentAsync(agent, conversations, conversation, input, config);
         }
     }
     catch (Exception ex)
@@ -94,7 +159,11 @@ while (true)
 // Ein Durchlauf mit dem Framework-Agent, inklusive Freigaben.
 // Braucht ein Tool eine Freigabe, endet der Lauf mit ToolApprovalRequestContent statt mit Text.
 // Wir fragen den Nutzer und schicken die Antworten als neue Nachricht in dieselbe Session.
-static async Task RunAgentAsync(AIAgent agent, AgentSession session, string input, IConfiguration configuration)
+static async Task RunAgentAsync(AIAgent agent,
+                                ConversationManager conversations,
+                                Conversation conversation,
+                                string input,
+                                IConfiguration configuration)
 {
     List<ChatMessage> next = [new ChatMessage(ChatRole.User, input)];
 
@@ -103,12 +172,15 @@ static async Task RunAgentAsync(AIAgent agent, AgentSession session, string inpu
         var requests = new List<ToolApprovalRequestContent>();
 
         Console.Write("FlintBot> ");
-        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync(next, session))
+        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync(next, conversation.Session))
         {
             Console.Write(update.Text);
             requests.AddRange(update.Contents.OfType<ToolApprovalRequestContent>());
         }
         Console.WriteLine();
+
+        // Nach JEDEM Lauf speichern, auch wenn er mit einer Freigabe-Anfrage endet.
+        await conversations.SaveAsync(conversation);
 
         if (requests.Count == 0)
             return;
@@ -120,6 +192,23 @@ static async Task RunAgentAsync(AIAgent agent, AgentSession session, string inpu
         next = [new ChatMessage(ChatRole.User, responses)];
     }
 }
+
+// Eine nicht lesbare Session darf den Start nicht verhindern. Sie bleibt in der Datenbank liegen.
+static async Task<Conversation> ResumeOrStartNewAsync(ConversationManager conversations, SessionScope scope)
+{
+    try
+    {
+        return await conversations.ResumeLatestAsync(scope);
+    }
+    catch (Exception ex) when (ex is JsonException or ArgumentException)
+    {
+        Console.WriteLine($"[Warnung] Letzte Unterhaltung ist nicht lesbar, ich beginne eine neue. ({ex.Message})");
+        return await conversations.StartNewAsync(scope);
+    }
+}
+
+static List<ChatMessage> GetHistory(AgentSession session) =>
+    session.TryGetInMemoryChatHistory(out List<ChatMessage>? messages) ? messages : [];
 
 static bool AskApproval(FunctionCallContent call, IConfiguration configuration)
 {
@@ -152,6 +241,8 @@ static string Describe(AIContent c) => c switch
 {
     TextContent t => Shorten(t.Text),
     FunctionCallContent f => $"CALL {f.Name} (id {f.CallId})",
+    ToolApprovalRequestContent => "FREIGABE angefragt",
+    ToolApprovalResponseContent a => $"FREIGABE {(a.Approved ? "ja" : "nein")}",
     FunctionResultContent r => $"RESULT {r.Result} (id {r.CallId})",
     _ => c.GetType().Name
 };

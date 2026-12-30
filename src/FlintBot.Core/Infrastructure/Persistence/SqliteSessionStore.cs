@@ -116,6 +116,17 @@ public sealed class SqliteSessionStore
         return result;
     }
 
+    public bool Delete(SessionScope scope, long id)
+    {
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = ScopedCommand(connection, scope, """
+            DELETE FROM sessions
+            WHERE id = $id AND channel = $channel AND user_id = $user AND thread_id = $thread;
+            """);
+        command.Parameters.AddWithValue("$id", id); ;
+        return command.ExecuteNonQuery() == 1;
+    }
+
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);

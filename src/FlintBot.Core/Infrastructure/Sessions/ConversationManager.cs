@@ -43,6 +43,9 @@ public sealed class ConversationManager(AIAgent agent, SqliteSessionStore store)
         }
     }
 
+    /// <summary>Löscht eine Unterhaltung. false, wenn es sie in diesem Scope nicht gibt.</summary>
+    public bool Delete(SessionScope scope, long id) => store.Delete(scope, id);
+
     private async Task<Conversation> RestoreAsync(SessionScope scope, StoredSession stored, CancellationToken ct)
     {
         JsonElement state = JsonElement.Parse(stored.StateJson);
