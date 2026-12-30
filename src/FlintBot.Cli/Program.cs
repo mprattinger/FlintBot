@@ -133,14 +133,14 @@ static bool AskApproval(FunctionCallContent call, IConfiguration configuration)
     ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".flintbot");
     var noteTools = new NoteTools(Path.Combine(dataDirectory, "notes.json"), new DateTimeProvider());
 
-    if (args.Contains("id"))
+    if (call.Name == "delete_note" && call.Arguments?.ContainsKey("id") == true)
     {
         //id extrahieren -> id=##
-        string id = args.Split(',').FirstOrDefault(a => a.Trim().StartsWith("id="))?.Split('=')[1] ?? "";
+        string id = call.Arguments["id"]?.ToString() ?? "";
         if (!string.IsNullOrEmpty(id))
         {
             var note = noteTools.GetNote(int.Parse(id));
-            msg = $"\n  ⚠ FlintBot möchte Notiz #{id} ({note}) löschen. Erlauben? [j/N] ";
+            msg = $"\n  ⚠ FlintBot möchte Notiz ({note}) löschen. Erlauben? [j/N] ";
         }
     }
 
