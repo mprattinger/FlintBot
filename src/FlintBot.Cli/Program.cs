@@ -49,6 +49,10 @@ var loop = new ManualAgentLoop(chatClient, FlintBotAgentFactory.Instructions, to
     ApproveAsync = call => Task.FromResult(AskApproval(call, config))
 };
 
+// Eigener Scope: Der Hand-Modus speichert ein anderes JSON-Format als der Framework-Agent.
+var handScope = new SessionScope("cli-hand", Environment.UserName);
+long? handId = handMode ? ResumeHandHistory(store, handScope, loop) : null;   // null = noch nicht gespeichert
+
 Console.WriteLine(handMode
     ? "FlintBot (Loop von Hand) ist bereit. /tools, /verlauf, /neu, /exit"
     : "FlintBot ist bereit. /tools, /verlauf, /neu, /sitzungen, /weiter <Nr>, /vergiss <Nr>, /exit");
@@ -69,7 +73,11 @@ while (true)
 
     if (input == "/neu")
     {
-        if (handMode) loop.Reset();
+        if (handMode)
+        {
+            loop.Reset();
+            handId = null;      // sonst überschreibt die neue Unterhaltung die alte
+        }
         else conversation = await conversations.StartNewAsync(scope);
         Console.WriteLine("(neue Unterhaltung)");
         continue;
@@ -150,6 +158,7 @@ while (true)
         {
             string answer = await loop.RunAsync(input);
             Console.WriteLine($"FlintBot> {answer}");
+            handId = SaveHandHistory(store, handScope, loop, handId, title: Shorten(input));
         }
         else
         {
@@ -226,6 +235,39 @@ static async Task ResumePendingApprovalsAsync(AIAgent agent,
     {
         Console.WriteLine($"\n[Fehler] {ex.Message}");
     }
+}
+
+// Setzt im Hand-Modus den letzten Verlauf fort. Liefert dessen Id oder null, wenn es keinen (lesbaren) gibt.
+static long? ResumeHandHistory(SqliteSessionStore store, SessionScope scope, ManualAgentLoop loop)
+{
+    if (store.FindLatest(scope) is not { } stored)
+        return null;
+
+    try
+    {
+        loop.LoadHistory(stored.StateJson);
+        Console.WriteLine($"(Fortsetzung von #{stored.Id}: {stored.Title})");
+        return stored.Id;
+    }
+    catch (JsonException ex)
+    {
+        Console.WriteLine($"[Warnung] Letzte Unterhaltung ist nicht lesbar, ich beginne eine neue. ({ex.Message})");
+        return null;
+    }
+}
+
+// Beim ersten Mal anlegen, danach aktualisieren.
+static long SaveHandHistory(SqliteSessionStore store, SessionScope scope, ManualAgentLoop loop, long? id, string title)
+{
+    string json = loop.SaveHistory();
+
+    if (id is not { } existing)
+        return store.Insert(scope, title, json);
+
+    if (!store.Update(scope, existing, json))
+        throw new InvalidOperationException($"Unterhaltung #{existing} gibt es nicht mehr.");
+
+    return existing;
 }
 
 static List<ChatMessage> GetHistory(AgentSession session) =>
