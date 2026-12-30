@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 namespace FlintBot.Core.Infrastructure.AI;
@@ -22,6 +23,22 @@ public sealed class ManualAgentLoop
 
     /// <summary>Neue Unterhaltung: alles außer der System-Nachricht verwerfen.</summary>
     public void Reset() => History.RemoveRange(1, History.Count - 1);
+
+    /// <summary>Der Verlauf als JSON, ohne System-Nachricht: Die Instruktionen gehören zum Agenten, nicht zur Session.</summary>
+    public string SaveHistory() =>
+        JsonSerializer.Serialize(
+            History.Where(m => m.Role != ChatRole.System).ToList(), AIJsonUtilities.DefaultOptions);
+
+    /// <summary>Ersetzt den Verlauf durch einen gespeicherten. Die aktuelle System-Nachricht bleibt stehen.</summary>
+    public void LoadHistory(string json)
+    {
+        // Erst lesen, dann verwerfen: Bei kaputtem JSON bleibt der bisherige Verlauf erhalten.
+        List<ChatMessage> messages =
+            JsonSerializer.Deserialize<List<ChatMessage>>(json, AIJsonUtilities.DefaultOptions) ?? [];
+
+        Reset();
+        History.AddRange(messages);
+    }
 
     public ManualAgentLoop(IChatClient chatClient, string instructions, IList<AITool> tools)
     {

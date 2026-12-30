@@ -1,6 +1,9 @@
 {
   "profiles": {
     "FlintBot.Cli": {
+      "commandName": "Project"
+    },
+    "FlintBot.Cli (Loop von Hand)": {
       "commandName": "Project",
       "commandLineArgs": "--hand"
     }
