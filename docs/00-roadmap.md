@@ -117,4 +117,7 @@ FlintBot/
 ```
 
 ## Offene Entscheidungen
-- Discord-Bibliothek (Discord.Net vs. NetCord) – Entscheidung in Kapitel 05
+Derzeit keine.
+
+## Getroffene Entscheidungen
+- Discord-Bibliothek: **Discord.Net** (stabil, weit verbreitet; NetCord ist noch Beta) – Begründung in Kapitel 05
