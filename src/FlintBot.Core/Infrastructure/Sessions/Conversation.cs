@@ -1,5 +1,6 @@
 ﻿using FlintBot.Core.Infrastructure.Persistence;
 using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 
 namespace FlintBot.Core.Infrastructure.Sessions;
 
@@ -13,4 +14,10 @@ public sealed class Conversation(SessionScope scope, AgentSession session, long?
     public long? Id { get; internal set; } = id;
 
     public string? Title { get; internal set; } = title;
+
+    /// <summary>Freigaben, auf die noch niemand geantwortet hat. Leer, wenn nichts offen ist.</summary>
+    public IReadOnlyList<ToolApprovalRequestContent> PendingApprovals =>
+        Session.TryGetInMemoryChatHistory(out List<ChatMessage>? messages)
+            ? messages.LastOrDefault()?.Contents.OfType<ToolApprovalRequestContent>().ToList() ?? []
+            : [];
 }

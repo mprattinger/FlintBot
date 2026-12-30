@@ -155,6 +155,21 @@ public sealed class ConversationManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task Offene_Freigabe_wird_nach_Neustart_erkannt_und_ist_nach_der_Antwort_weg()
+    {
+        await RequestDeleteAndSaveAsync();
+
+        var (agent, conversations) = StartApp(new ScriptedChatClient(ScriptedChatClient.Say("fertig")));
+        Conversation resumed = await conversations.ResumeLatestAsync(Scope);
+
+        ToolApprovalRequestContent request = Assert.Single(resumed.PendingApprovals);
+
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [request.CreateResponse(false)]), resumed.Session);
+
+        Assert.Empty(resumed.PendingApprovals);
+    }
+
+    [Fact]
     public async Task Ignorierte_Freigabe_gilt_als_Nein()
     {
         await RequestDeleteAndSaveAsync();

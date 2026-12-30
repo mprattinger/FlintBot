@@ -56,6 +56,9 @@ Console.WriteLine(handMode
 if (!handMode && conversation.Id is not null)
     Console.WriteLine($"(Fortsetzung von #{conversation.Id}: {conversation.Title})");
 
+await ResumePendingApprovalsAsync(agent, conversations, conversation, config);
+
+
 while (true)
 {
     Console.Write("\nDu> ");
@@ -81,7 +84,7 @@ while (true)
 
     if (input == "/verlauf")
     {
-        List<ChatMessage> history = handMode ? loop.History : GetHistory(conversation.Session);
+        var history = handMode ? loop.History : GetHistory(conversation.Session);
         foreach (ChatMessage m in history)
             Console.WriteLine($"[{m.Role}] {string.Join(" | ", m.Contents.Select(Describe))}");
         continue;
@@ -110,6 +113,9 @@ while (true)
 
             conversation = opened;
             Console.WriteLine($"(Fortsetzung von #{conversation.Id}: {conversation.Title})");
+
+            await ResumePendingApprovalsAsync(agent, conversations, conversation, config);
+
             continue;
         }
 
@@ -147,7 +153,7 @@ while (true)
         }
         else
         {
-            await RunAgentAsync(agent, conversations, conversation, input, config);
+            await RunAgentAsync(agent, conversations, conversation, new ChatMessage(ChatRole.User, input), config);
         }
     }
     catch (Exception ex)
@@ -162,10 +168,10 @@ while (true)
 static async Task RunAgentAsync(AIAgent agent,
                                 ConversationManager conversations,
                                 Conversation conversation,
-                                string input,
+                                ChatMessage msg,
                                 IConfiguration configuration)
 {
-    List<ChatMessage> next = [new ChatMessage(ChatRole.User, input)];
+    List<ChatMessage> next = [msg];
 
     while (true)
     {
@@ -185,11 +191,7 @@ static async Task RunAgentAsync(AIAgent agent,
         if (requests.Count == 0)
             return;
 
-        List<AIContent> responses = requests
-            .Select(r => (AIContent)r.CreateResponse(r.ToolCall is FunctionCallContent call && AskApproval(call, configuration)))
-            .ToList();
-
-        next = [new ChatMessage(ChatRole.User, responses)];
+        next = [AskApprovals(requests, configuration)];
     }
 }
 
@@ -207,8 +209,36 @@ static async Task<Conversation> ResumeOrStartNewAsync(ConversationManager conver
     }
 }
 
+// Wartet in der Unterhaltung noch eine Freigabe, wird die Frage erneut gestellt.
+static async Task ResumePendingApprovalsAsync(AIAgent agent,
+                                              ConversationManager conversations,
+                                              Conversation conversation,
+                                              IConfiguration configuration)
+{
+    IReadOnlyList<ToolApprovalRequestContent> pending = conversation.PendingApprovals;
+    if (pending.Count == 0) return;
+
+    try
+    {
+        await RunAgentAsync(agent, conversations, conversation, AskApprovals(pending, configuration), configuration);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"\n[Fehler] {ex.Message}");
+    }
+}
+
 static List<ChatMessage> GetHistory(AgentSession session) =>
     session.TryGetInMemoryChatHistory(out List<ChatMessage>? messages) ? messages : [];
+
+static ChatMessage AskApprovals(IReadOnlyList<ToolApprovalRequestContent> requests, IConfiguration configuration)
+{
+    List<AIContent> responses = requests
+        .Select(r => (AIContent)r.CreateResponse(r.ToolCall is FunctionCallContent call && AskApproval(call, configuration)))
+        .ToList();
+
+    return new ChatMessage(ChatRole.User, responses);
+}
 
 static bool AskApproval(FunctionCallContent call, IConfiguration configuration)
 {
